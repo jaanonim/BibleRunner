@@ -63,6 +63,11 @@ BOOST_AUTO_TEST_CASE(accepted_references)
         // non-ASCII alias of the Polish book table
         {QStringLiteral("wyjścia 3:14"), QStringLiteral("EXO"), QStringLiteral("3:14"), QStringLiteral("EXO.3.14"),
          QStringLiteral("https://www.bible.com/bible/2095/EXO.3.14")},
+        // optional space after the chapter-verse separator is dropped
+        {QStringLiteral("John 3: 16"), QStringLiteral("JHN"), QStringLiteral("3:16"), QStringLiteral("JHN.3.16"),
+         QStringLiteral("https://www.bible.com/bible/2095/JHN.3.16")},
+        {QStringLiteral("John 3: 16-18"), QStringLiteral("JHN"), QStringLiteral("3:16-18"),
+         QStringLiteral("JHN.3.16-18"), QStringLiteral("https://www.bible.com/bible/2095/JHN.3.16-18")},
     };
 
     for (const Expectation &want : accepted)
@@ -82,12 +87,12 @@ BOOST_AUTO_TEST_CASE(accepted_references)
 BOOST_AUTO_TEST_CASE(rejected_fragments)
 {
     const std::vector<QString> rejected = {
-        QString(),                    // nothing typed
-        QStringLiteral("?"),          // KRunner command prefix
-        QStringLiteral("?John 3:16"), // KRunner command prefix
-        QStringLiteral("John"),       // book name without chapter/verse
-        QStringLiteral("3:16"),       // numbers without a book name
-        QStringLiteral("xyzzy 3:16"), // book name not in the alias tables
+        QString(),                         // nothing typed
+        QStringLiteral("?"),               // KRunner command prefix
+        QStringLiteral("?John 3:16"),      // KRunner command prefix
+        QStringLiteral("John"),            // book name without chapter/verse
+        QStringLiteral("3:16"),            // numbers without a book name
+        QStringLiteral("xyzzy 3:16"),      // book name not in the alias tables
         QStringLiteral("John 1234:16"),    // chapter too long
         QStringLiteral("words John 3:16"), // match would not cover the query
         QStringLiteral("John 3:16 words"),

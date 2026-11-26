@@ -78,7 +78,7 @@ export std::optional<QueryMatchInfo> parseQuery(const QString &rawQuery, const Q
     {
         std::vector<std::string> verses;
         for (qsizetype i = 1; i < split.size(); ++i)
-            verses.push_back(split[i].toStdString());
+            verses.push_back(split[i].trimmed().toStdString());
         reference.push_back(joinParts(verses, "-"));
     }
 
