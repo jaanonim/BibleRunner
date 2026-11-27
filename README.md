@@ -23,8 +23,9 @@ Open _System Settings -> Search -> Plugins -> Bible Runner_ (the cog next to the
 - [Boost](https://www.boost.org/) – Boost.Algorithm in the code, Boost.Test for the tests
 - [simdjson](https://github.com/simdjson/simdjson) – vendored in `src/lib/` (used to parse the
   book-name tables at compile time)
-- Toolchain: CMake ≥ 3.28, Ninja, **clang** (C++20 modules) **and a GCC with C++26 static
-  reflection** (`-std=c++26 -freflection`, GCC 16+) for `src/modules/books.cpp`
+- Toolchain: CMake ≥ 3.28, Ninja and **GCC 16+** (C++20 modules, and C++26 static reflection
+  for `src/modules/books.cpp`). A few Qt headers need workarounds with GCC, see
+  `src/cmake/GccQtModulesWorkaround.cmake`.
 
 The easiest way to get exactly this toolchain is [nix](https://nixos.org/) (see below).
 

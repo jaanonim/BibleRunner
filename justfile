@@ -1,5 +1,8 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# GCC 16+; override with e.g. `CXX=g++-16 just test`
+cxx := env("CXX", "g++")
+
 # Build the KRunner plugin against the system nixpkgs
 build:
     nix-build -E 'with import <nixpkgs> {}; callPackage ./default.nix {}' --option substitute false
@@ -15,8 +18,8 @@ run: build
 status:
     QT_PLUGIN_PATH="{{justfile_directory()}}/result/lib/qt-6/plugins:${QT_PLUGIN_PATH:-}" krunner --list | grep -i bible
 
-# Build and run the unit tests (compiler: CC/CXX from the shell, see shell.nix)
+# Build and run the unit tests
 test:
-    cmake -B build -S src -G Ninja -DBUILD_TESTING=ON
+    cmake -B build -S src -G Ninja -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER="{{cxx}}"
     cmake --build build
     ctest --test-dir build --output-on-failure

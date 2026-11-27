@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.28)
 project(biblerunner LANGUAGES CXX)
+
+# one compiler for everything: modules and the C++26 reflection in books.cpp
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
+    message(FATAL_ERROR "GCC 16 or newer is required (found ${CMAKE_CXX_COMPILER_ID} "
+            "${CMAKE_CXX_COMPILER_VERSION}). Configure a fresh build directory with "
+            "-DCMAKE_CXX_COMPILER=g++-16 or similar.")
+endif()
 set(KF6_MIN_VERSION "5.90")
 
 find_package(ECM ${KF6_MIN_VERSION} REQUIRED NO_MODULE)
@@ -8,14 +15,22 @@ set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${ECM_KDE_MODULE_DIR} ${CMAKE_MODULE_PA
 include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
+# KDE defaults to -fno-exceptions; Boost.Test then fails to link
+# (undefined boost::throw_exception)
+kde_enable_exceptions()
 include(FeatureSummary)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# the static module library is linked into shared plugins
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS I18n Config Runner KIO Notifications KCMUtils WidgetsAddons)
 find_package(Qt6 REQUIRED COMPONENTS Network)
 find_package(Boost REQUIRED) # Boost.Algorithm in modules/query.cppm (tests add unit_test_framework)
+
+# must come before any target is defined
+include(cmake/GccQtModulesWorkaround.cmake)
 
 # all modules in one linkable static library
 set(SHARED_MODULES
@@ -28,8 +43,6 @@ add_library(biblerunner_shared STATIC)
 target_sources(biblerunner_shared PUBLIC FILE_SET cxx_modules TYPE CXX_MODULES FILES ${SHARED_MODULES})
 set_target_properties(biblerunner_shared PROPERTIES CXX_SCAN_FOR_MODULES ON)
 target_link_libraries(biblerunner_shared PUBLIC Qt6::Network KF6::ConfigCore Boost::headers)
-# boost
-target_compile_options(biblerunner_shared PUBLIC "-isystem${Boost_INCLUDE_DIR}")
 
 kcoreaddons_add_plugin(biblerunner
         SOURCES
@@ -37,7 +50,7 @@ kcoreaddons_add_plugin(biblerunner
         INSTALL_NAMESPACE "kf6/krunner")
 set_target_properties(biblerunner PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
-# books.cpp is compiled by g++ (needs C++26 reflection, see modules/books.h).
+# books.cpp needs C++26 reflection (see modules/books.h).
 # It embeds every data/books/*.json via #embed, so a glob here generates
 # books_tables.h with one table per file; CONFIGURE_DEPENDS re-globs on every
 # build, and on a shared alias the first file (name order) wins.
@@ -72,27 +85,26 @@ endforeach()
 string(APPEND BOOK_TABLES_BODY "#define BOOK_DOCS ${BOOK_TABLES_DOCS}\n")
 file(WRITE "${BOOK_TABLES_H}" "${BOOK_TABLES_BODY}")
 
-find_program(BOOKS_GXX g++ REQUIRED)
-set(BOOKS_OBJ "${CMAKE_CURRENT_BINARY_DIR}/books_gcc.o")
-add_custom_command(OUTPUT "${BOOKS_OBJ}"
-        COMMAND "${BOOKS_GXX}" -std=c++26 -freflection -Wno-narrowing
+# its own library: C++26 for this file only, the rest stays C++20
+add_library(biblerunner_books STATIC modules/books.cpp)
+set_target_properties(biblerunner_books PROPERTIES
+        CXX_STANDARD 26
+        CXX_SCAN_FOR_MODULES OFF
+        AUTOMOC OFF)
+target_include_directories(biblerunner_books PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+        "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(biblerunner_books PRIVATE
+        -freflection -Wno-narrowing
         # GCC's default 2^25 constexpr ops budget is not enough for the
         # constexpr sort of the ~4k-entry alias table
-        "-fconstexpr-ops-limit=1073741824"
-        "-I${CMAKE_CURRENT_SOURCE_DIR}/lib"
-        "-I${CMAKE_CURRENT_BINARY_DIR}"
-        -c "${CMAKE_CURRENT_SOURCE_DIR}/modules/books.cpp" -o "${BOOKS_OBJ}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/modules/books.cpp"
-                "${CMAKE_CURRENT_SOURCE_DIR}/lib/simdjson.h"
-                "${BOOK_TABLES_H}"
-                ${BOOK_TABLE_DEPS}
-                "${BOOK_TABLES_H}"
-        VERBATIM)
-set_source_files_properties("${BOOKS_OBJ}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-
-# the prebuilt g++ object, in its own archive
-add_library(biblerunner_books STATIC "${BOOKS_OBJ}")
-set_target_properties(biblerunner_books PROPERTIES LINKER_LANGUAGE CXX)
+        -fconstexpr-ops-limit=1073741824
+        # at -O0 unused simdjson inline functions are emitted, and they need
+        # symbols from simdjson.cpp, which isn't built
+        -O2)
+# rebuild when an #embed-ed table changes
+set_source_files_properties(modules/books.cpp PROPERTIES
+        OBJECT_DEPENDS "${BOOK_TABLE_DEPS}")
 target_link_libraries(biblerunner_shared PUBLIC biblerunner_books)
 target_link_libraries(biblerunner
         biblerunner_shared
@@ -101,6 +113,11 @@ target_link_libraries(biblerunner
         KF6::KIOWidgets
         KF6::Notifications
 )
+
+# GCC can't merge some Qt declarations when two imported modules both carry
+# them; including these headers textually first avoids it
+set_source_files_properties(kcm_biblerunner.cpp PROPERTIES
+        COMPILE_FLAGS "-include QJsonArray -include QTimeZone")
 
 # runner's config module, referenced via X-KDE-ConfigModule (src/biblerunner.json)
 kcoreaddons_add_plugin(kcm_biblerunner

@@ -12,12 +12,19 @@ function(biblerunner_add_test name source)
     target_compile_definitions(${name} PRIVATE
             BOOST_TEST_DYN_LINK
             "BOOST_TEST_MODULE=${name}")
-    # compile option, not include dir: CMake drops the boost include as an
-    # implicit dir, but the module scan (clang-scan-deps) still needs it
-    target_compile_options(${name} PRIVATE "-isystem${Boost_INCLUDE_DIR}")
     set_target_properties(${name} PROPERTIES CXX_SCAN_FOR_MODULES ON)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
+
+# GCC rejects an #include of catalog.h that follows the import of a module which
+# already contains it ("conflicting declaration"); include it first instead
+set_source_files_properties(test_cache.cpp PROPERTIES
+        COMPILE_FLAGS "-include \"${PROJECT_SOURCE_DIR}/modules/catalog.h\"")
+
+# GCC 16.2 crashes (internal compiler error in gen_enumeration_type_die) while
+# writing full debug info for this file; -g1 keeps line numbers
+set_source_files_properties(test_api.cpp PROPERTIES
+        COMPILE_OPTIONS "$<$<CONFIG:Debug,RelWithDebInfo>:-g1>")
 
 biblerunner_add_test(biblerunner_test_query test_query.cpp biblerunner_shared biblerunner_books)
 biblerunner_add_test(biblerunner_test_api test_api.cpp biblerunner_shared)
