@@ -1,7 +1,3 @@
-#include <boost/test/unit_test.hpp>
-
-#include "boost_printers.hpp"
-
 #include <cstring>
 #include <functional>
 #include <optional>
@@ -18,6 +14,7 @@
 #include <QNetworkRequest>
 #include <QObject>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QTimer>
 #include <QUrl>
 
@@ -26,19 +23,6 @@ import biblerunner.api;
 namespace
 {
     constexpr char APP_KEY[] = "test-app-key";
-
-    // QCoreApplication for QNetworkAccessManager and KConfig
-    struct AppFixture
-    {
-        AppFixture() { qputenv("XDG_RUNTIME_DIR", tempDir.path().toUtf8()); }
-
-        QTemporaryDir tempDir;
-        // the process argv, as QCoreApplication wants it
-        int argc = 1;
-        char arg0[17] = "biblerunner-test";
-        char *argv[2] = {arg0, nullptr};
-        QCoreApplication app{argc, argv};
-    };
 
     // true when the tested code quit() the loop itself, false on timeout
     bool waitForEventLoop(QEventLoop &loop, int timeoutMs)
@@ -148,8 +132,8 @@ namespace
         std::vector<RecordedRequest> requests;
     };
 
-    // BOOST_REQUIRE aborts the case when the done callback never fires
-    LanguagesResult runLanguages(StubNetwork &network)
+    // nullopt: done callback never fired within the timeout
+    std::optional<LanguagesResult> runLanguages(StubNetwork &network)
     {
         QObject guard;
         QEventLoop loop;
@@ -161,7 +145,10 @@ namespace
                            loop.quit();
                        });
 
-        BOOST_REQUIRE(waitForEventLoop(loop, 5000));
+        if (!waitForEventLoop(loop, 5000))
+        {
+            return std::nullopt;
+        }
         return std::move(*result);
     }
 
@@ -188,11 +175,33 @@ namespace
     }
 } // namespace
 
-BOOST_TEST_GLOBAL_FIXTURE(AppFixture);
+class ApiTest : public QObject
+{
+    Q_OBJECT
 
-BOOST_AUTO_TEST_SUITE(api)
+private Q_SLOTS:
+    // QCoreApplication for QNetworkAccessManager and KConfig is provided by
+    // QTEST_GUILESS_MAIN; the runtime dir only has to exist
+    void initTestCase()
+    {
+        QVERIFY(tempDir.isValid());
+        qputenv("XDG_RUNTIME_DIR", tempDir.path().toUtf8());
+    }
 
-BOOST_AUTO_TEST_CASE(languages_parsed_from_response)
+    void languagesParsedFromResponse();
+    void languagesHttpErrorReportsError();
+    void biblesWalkFollowsPageTokens();
+    void biblesSinglePageWithoutToken();
+    void biblesCancelledWalkReportsNothing();
+    void bibles204ReportsSuccessWithoutEntries();
+    void biblesHttpErrorReportsError();
+    void biblesNonJsonResponseReportsError();
+
+private:
+    QTemporaryDir tempDir;
+};
+
+void ApiTest::languagesParsedFromResponse()
 {
     StubNetwork network({{200, QByteArrayLiteral(
                                        "{\"data\":["
@@ -201,34 +210,36 @@ BOOST_AUTO_TEST_CASE(languages_parsed_from_response)
                                        "{\"id\":\"frr\"}" // no name: kept with an empty name
                                        "]}")}});
 
-    const LanguagesResult result = runLanguages(network);
+    const std::optional<LanguagesResult> result = runLanguages(network);
 
-    BOOST_TEST(result.error.isEmpty());
-    BOOST_TEST(result.languages.size() == 3);
-    BOOST_TEST(result.languages.value(QLatin1String("eng")).toString() == QStringLiteral("English"));
-    BOOST_TEST(result.languages.value(QLatin1String("deu")).toString() == QStringLiteral("German"));
-    BOOST_TEST(result.languages.value(QLatin1String("frr")).toString() == QString());
+    QVERIFY(result.has_value());
+    QVERIFY(result->error.isEmpty());
+    QCOMPARE(result->languages.size(), qsizetype(3));
+    QCOMPARE(result->languages.value(QLatin1String("eng")).toString(), QStringLiteral("English"));
+    QCOMPARE(result->languages.value(QLatin1String("deu")).toString(), QStringLiteral("German"));
+    QCOMPARE(result->languages.value(QLatin1String("frr")).toString(), QString());
 
     // the request carries the API path, the app key and the JSON headers
     const StubNetwork::RecordedRequest &hit = network.request(0);
-    BOOST_TEST(hit.url.path() == QStringLiteral("/v1/languages"));
-    BOOST_TEST(hit.headers.value(QByteArrayLiteral("x-yvp-app-key")) == QByteArray(APP_KEY));
-    BOOST_TEST(hit.headers.value(QByteArrayLiteral("accept")).toLower() ==
-               QByteArrayLiteral("application/json"));
-    BOOST_TEST(hit.headers.value(QByteArrayLiteral("accept-language")) == QByteArrayLiteral("en"));
+    QCOMPARE(hit.url.path(), QStringLiteral("/v1/languages"));
+    QCOMPARE(hit.headers.value(QByteArrayLiteral("x-yvp-app-key")), QByteArray(APP_KEY));
+    QCOMPARE(hit.headers.value(QByteArrayLiteral("accept")).toLower(),
+             QByteArrayLiteral("application/json"));
+    QCOMPARE(hit.headers.value(QByteArrayLiteral("accept-language")), QByteArrayLiteral("en"));
 }
 
-BOOST_AUTO_TEST_CASE(languages_http_error_reports_error)
+void ApiTest::languagesHttpErrorReportsError()
 {
     StubNetwork network({{500, {}}});
 
-    const LanguagesResult result = runLanguages(network);
+    const std::optional<LanguagesResult> result = runLanguages(network);
 
-    BOOST_TEST(!result.error.isEmpty());
-    BOOST_TEST(result.languages.isEmpty());
+    QVERIFY(result.has_value());
+    QVERIFY(!result->error.isEmpty());
+    QVERIFY(result->languages.isEmpty());
 }
 
-BOOST_AUTO_TEST_CASE(bibles_walk_follows_page_tokens)
+void ApiTest::biblesWalkFollowsPageTokens()
 {
     StubNetwork network({
         {200, QByteArrayLiteral("{\"data\":["
@@ -242,79 +253,81 @@ BOOST_AUTO_TEST_CASE(bibles_walk_follows_page_tokens)
 
     const std::optional<BiblesResult> result = runBibles(network);
 
-    BOOST_REQUIRE(result.has_value());
-    BOOST_TEST(result->error.isEmpty());
-    BOOST_REQUIRE(result->bibles.size() == 3);
+    QVERIFY(result.has_value());
+    QVERIFY(result->error.isEmpty());
+    QCOMPARE(result->bibles.size(), qsizetype(3));
     // a JSON number id turns into its string form
-    BOOST_TEST(result->bibles[0].id == QLatin1String("2095"));
-    BOOST_TEST(result->bibles[0].title == QStringLiteral("King Jim"));
-    BOOST_TEST(result->bibles[0].abbreviation == QLatin1String("KJ"));
-    BOOST_TEST(result->bibles[0].languageTag == QLatin1String("en"));
-    BOOST_TEST(result->bibles[1].id == QLatin1String("3040"));
-    BOOST_TEST(result->bibles[2].id == QLatin1String("3012"));
+    QCOMPARE(result->bibles[0].id, QStringLiteral("2095"));
+    QCOMPARE(result->bibles[0].title, QStringLiteral("King Jim"));
+    QCOMPARE(result->bibles[0].abbreviation, QStringLiteral("KJ"));
+    QCOMPARE(result->bibles[0].languageTag, QStringLiteral("en"));
+    QCOMPARE(result->bibles[1].id, QStringLiteral("3040"));
+    QCOMPARE(result->bibles[2].id, QStringLiteral("3012"));
 
     // two pages, the second one requested via the page token
-    BOOST_TEST(network.requestCount() == 2);
-    BOOST_TEST(network.request(0).url.path() == QStringLiteral("/v1/bibles"));
-    BOOST_TEST(network.request(1).url.query().contains(QLatin1String("page_token=cursor-2")));
+    QCOMPARE(network.requestCount(), 2);
+    QCOMPARE(network.request(0).url.path(), QStringLiteral("/v1/bibles"));
+    QVERIFY(network.request(1).url.query().contains(QLatin1String("page_token=cursor-2")));
 }
 
-BOOST_AUTO_TEST_CASE(bibles_single_page_without_token)
+void ApiTest::biblesSinglePageWithoutToken()
 {
     StubNetwork network({{200, QByteArrayLiteral("{\"data\":[{\"id\":\"3040\"}]}")}});
 
     const std::optional<BiblesResult> result = runBibles(network);
 
-    BOOST_REQUIRE(result.has_value());
-    BOOST_TEST(result->error.isEmpty());
-    BOOST_REQUIRE(result->bibles.size() == 1);
-    BOOST_TEST(result->bibles[0].id == QLatin1String("3040"));
-    BOOST_TEST(network.requestCount() == 1);
-    BOOST_TEST(network.request(0).url.path() == QStringLiteral("/v1/bibles"));
+    QVERIFY(result.has_value());
+    QVERIFY(result->error.isEmpty());
+    QCOMPARE(result->bibles.size(), qsizetype(1));
+    QCOMPARE(result->bibles[0].id, QStringLiteral("3040"));
+    QCOMPARE(network.requestCount(), 1);
+    QCOMPARE(network.request(0).url.path(), QStringLiteral("/v1/bibles"));
 }
 
-BOOST_AUTO_TEST_CASE(bibles_cancelled_walk_reports_nothing)
+void ApiTest::biblesCancelledWalkReportsNothing()
 {
     StubNetwork network({{200, QByteArrayLiteral("{\"data\":[]}")}});
 
     // superseded generation: the walk stops silently, done never fires
     const std::optional<BiblesResult> result = runBibles(network, [] { return true; }, 1000);
 
-    BOOST_TEST(!result.has_value());
-    BOOST_TEST(network.requestCount() == 1);
+    QVERIFY(!result.has_value());
+    QCOMPARE(network.requestCount(), 1);
 }
 
-BOOST_AUTO_TEST_CASE(bibles_204_reports_success_without_entries)
+void ApiTest::bibles204ReportsSuccessWithoutEntries()
 {
     StubNetwork network({{204, {}}});
 
     const std::optional<BiblesResult> result = runBibles(network);
 
-    BOOST_REQUIRE(result.has_value());
-    BOOST_TEST(result->error.isEmpty());
-    BOOST_TEST(result->bibles.isEmpty());
+    QVERIFY(result.has_value());
+    QVERIFY(result->error.isEmpty());
+    QVERIFY(result->bibles.isEmpty());
 }
 
-BOOST_AUTO_TEST_CASE(bibles_http_error_reports_error)
+void ApiTest::biblesHttpErrorReportsError()
 {
     StubNetwork network({{500, {}}});
 
     const std::optional<BiblesResult> result = runBibles(network);
 
-    BOOST_REQUIRE(result.has_value());
-    BOOST_TEST(!result->error.isEmpty());
-    BOOST_TEST(result->bibles.isEmpty());
+    QVERIFY(result.has_value());
+    QVERIFY(!result->error.isEmpty());
+    QVERIFY(result->bibles.isEmpty());
 }
 
-BOOST_AUTO_TEST_CASE(bibles_non_json_response_reports_error)
+void ApiTest::biblesNonJsonResponseReportsError()
 {
     StubNetwork network({{200, QByteArrayLiteral("plain text, no json")}});
 
     const std::optional<BiblesResult> result = runBibles(network);
 
-    BOOST_REQUIRE(result.has_value());
-    BOOST_TEST(result->error.contains(QLatin1String("unexpected")));
-    BOOST_TEST(result->bibles.isEmpty());
+    QVERIFY(result.has_value());
+    QVERIFY(result->error.contains(QLatin1String("unexpected")));
+    QVERIFY(result->bibles.isEmpty());
 }
 
-BOOST_AUTO_TEST_SUITE_END()
+QTEST_GUILESS_MAIN(ApiTest)
+
+#include "test_api.moc"

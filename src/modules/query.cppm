@@ -1,10 +1,10 @@
 module;
 
+#include <iterator>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <vector>
-
-#include <boost/algorithm/string/join.hpp>
 
 #include <QRegularExpression>
 #include <QString>
@@ -33,7 +33,14 @@ namespace
     // "3", "16", "18" -> "3.16-18" style strings built from reference parts
     std::string joinParts(const std::vector<std::string> &parts, const char *separator)
     {
-        return boost::algorithm::join(parts, separator);
+        if (parts.empty())
+            return {};
+
+        return std::accumulate(std::next(parts.begin()), parts.end(), parts.front(),
+                               [separator](std::string joined, const std::string &part)
+                               {
+                                   return joined + separator + part;
+                               });
     }
 } // namespace
 

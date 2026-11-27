@@ -19,8 +19,7 @@ Open _System Settings -> Search -> Plugins -> Bible Runner_ (the cog next to the
 ## Dependencies
 
 - KDE Plasma 6 / KDE Frameworks 6 (KRunner, KConfig, KI18n, KIO, KCMUtils, KNotifications)
-- Qt 6 (Base, Network, Widgets)
-- [Boost](https://www.boost.org/) – Boost.Algorithm in the code, Boost.Test for the tests
+- Qt 6 (Base, Network, Widgets, Test)
 - [simdjson](https://github.com/simdjson/simdjson) – vendored in `src/lib/` (used to parse the
   book-name tables at compile time)
 - Toolchain: CMake ≥ 3.28, Ninja and **GCC 16+** (C++20 modules, and C++26 static reflection

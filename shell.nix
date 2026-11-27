@@ -12,10 +12,6 @@ in
       gnumake
       pkg-config
 
-      # Boost.Test for the unit tests (see src/tests)
-      boost.out
-      boost.dev
-
       just
       just-lsp
     ];

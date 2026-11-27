@@ -15,8 +15,7 @@ set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${ECM_KDE_MODULE_DIR} ${CMAKE_MODULE_PA
 include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
-# KDE defaults to -fno-exceptions; Boost.Test then fails to link
-# (undefined boost::throw_exception)
+# KDE defaults to -fno-exceptions; QTest needs them
 kde_enable_exceptions()
 include(FeatureSummary)
 
@@ -27,7 +26,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS I18n Config Runner KIO Notifications KCMUtils WidgetsAddons)
 find_package(Qt6 REQUIRED COMPONENTS Network)
-find_package(Boost REQUIRED) # Boost.Algorithm in modules/query.cppm (tests add unit_test_framework)
 
 # must come before any target is defined
 include(cmake/GccQtModulesWorkaround.cmake)
@@ -42,7 +40,7 @@ set(SHARED_MODULES
 add_library(biblerunner_shared STATIC)
 target_sources(biblerunner_shared PUBLIC FILE_SET cxx_modules TYPE CXX_MODULES FILES ${SHARED_MODULES})
 set_target_properties(biblerunner_shared PROPERTIES CXX_SCAN_FOR_MODULES ON)
-target_link_libraries(biblerunner_shared PUBLIC Qt6::Network KF6::ConfigCore Boost::headers)
+target_link_libraries(biblerunner_shared PUBLIC Qt6::Network KF6::ConfigCore)
 
 kcoreaddons_add_plugin(biblerunner
         SOURCES
@@ -139,6 +137,6 @@ install(FILES bible-icon.png DESTINATION ${KDE_INSTALL_ICONDIR})
 # unit tests, built only with BUILD_TESTING=ON (justfile test recipe)
 if(BUILD_TESTING)
     enable_testing()
-    find_package(Boost REQUIRED COMPONENTS unit_test_framework)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
     add_subdirectory(tests)
 endif()

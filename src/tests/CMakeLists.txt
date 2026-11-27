@@ -5,13 +5,9 @@
 # usage: biblerunner_add_test(<name> <source> [link-libraries...])
 function(biblerunner_add_test name source)
     add_executable(${name} ${source})
+    # QTEST_*_MAIN provides main(), QTest needs exceptions
     target_link_libraries(${name} PRIVATE
-            Boost::unit_test_framework ${ARGN})
-    # BOOST_TEST_MODULE names the single-TU Boost.Test module and provides
-    # main()
-    target_compile_definitions(${name} PRIVATE
-            BOOST_TEST_DYN_LINK
-            "BOOST_TEST_MODULE=${name}")
+            Qt6::Test ${ARGN})
     set_target_properties(${name} PROPERTIES CXX_SCAN_FOR_MODULES ON)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()

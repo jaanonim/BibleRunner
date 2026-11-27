@@ -1,7 +1,3 @@
-#include <boost/test/unit_test.hpp>
-
-#include "boost_printers.hpp"
-
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -10,7 +6,9 @@
 #include <QJsonObject>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTest>
 
+#include <memory>
 #include <optional>
 
 import biblerunner.cache;
@@ -19,25 +17,6 @@ import biblerunner.cache;
 
 namespace
 {
-    // per-case XDG cache dir; QStandardPaths re-reads the env on every call,
-    // so the fixture path and catalogCachePath() stay in sync
-    struct CacheDir
-    {
-        CacheDir()
-        {
-            BOOST_REQUIRE(dir.isValid());
-            qputenv("XDG_CACHE_HOME", dir.path().toUtf8());
-        }
-
-        QString catalogPath() const
-        {
-            return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                   + QLatin1String("/biblerunner/catalog.json");
-        }
-
-        QTemporaryDir dir;
-    };
-
     CatalogCache sampleCatalog()
     {
         CatalogCache cache;
@@ -52,44 +31,71 @@ namespace
     }
 } // namespace
 
-BOOST_AUTO_TEST_SUITE(catalog_cache)
+class CacheTest : public QObject
+{
+    Q_OBJECT
 
-BOOST_FIXTURE_TEST_CASE(empty_without_cache_file, CacheDir)
+private Q_SLOTS:
+    // per-case XDG cache dir; QStandardPaths re-reads the env on every call,
+    // so the fixture path and catalogCachePath() stay in sync
+    void init()
+    {
+        tempDir = std::make_unique<QTemporaryDir>();
+        QVERIFY(tempDir->isValid());
+        qputenv("XDG_CACHE_HOME", tempDir->path().toUtf8());
+    }
+
+    void cleanup() { tempDir.reset(); }
+
+    void emptyWithoutCacheFile();
+    void writeThenReadRoundtrip();
+    void readIgnoresIdlessEntries();
+    void readToleratesCorruptOrUnusableFile();
+    void stalenessRules();
+
+private:
+    QString catalogPath() const
+    {
+        return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+               + QLatin1String("/biblerunner/catalog.json");
+    }
+
+    std::unique_ptr<QTemporaryDir> tempDir;
+};
+
+void CacheTest::emptyWithoutCacheFile()
 {
     const CatalogCache cache = readCatalogCache();
-    BOOST_TEST(cache.bibles.isEmpty());
-    BOOST_TEST(cache.languages.isEmpty());
-    BOOST_TEST(cache.fetchedAt == 0);
-    BOOST_TEST(catalogCacheStale(cache));
+    QVERIFY(cache.bibles.isEmpty());
+    QVERIFY(cache.languages.isEmpty());
+    QCOMPARE(cache.fetchedAt, qint64(0));
+    QVERIFY(catalogCacheStale(cache));
 }
 
-BOOST_FIXTURE_TEST_CASE(write_then_read_roundtrip, CacheDir)
+void CacheTest::writeThenReadRoundtrip()
 {
     const CatalogCache written = sampleCatalog();
     writeCatalogCache(written);
-    BOOST_TEST(QFile::exists(catalogPath()));
+    QVERIFY(QFile::exists(catalogPath()));
 
     const CatalogCache cache = readCatalogCache();
-    BOOST_REQUIRE(cache.bibles.size() == written.bibles.size());
-    for (int i = 0; i < written.bibles.size(); ++i)
+    QCOMPARE(cache.bibles.size(), written.bibles.size());
+    for (qsizetype i = 0; i < written.bibles.size(); ++i)
     {
-        BOOST_TEST_CONTEXT("bible " << written.bibles[i].id.toStdString())
-        {
-            BOOST_TEST(cache.bibles[i].id == written.bibles[i].id);
-            BOOST_TEST(cache.bibles[i].title == written.bibles[i].title);
-            BOOST_TEST(cache.bibles[i].abbreviation == written.bibles[i].abbreviation);
-            BOOST_TEST(cache.bibles[i].languageTag == written.bibles[i].languageTag);
-        }
+        QCOMPARE(cache.bibles[i].id, written.bibles[i].id);
+        QCOMPARE(cache.bibles[i].title, written.bibles[i].title);
+        QCOMPARE(cache.bibles[i].abbreviation, written.bibles[i].abbreviation);
+        QCOMPARE(cache.bibles[i].languageTag, written.bibles[i].languageTag);
     }
-    BOOST_TEST(cache.languages.size() == 2);
-    BOOST_TEST(cache.languages.value(QLatin1String("eng")).toString() == QStringLiteral("English"));
-    BOOST_TEST(cache.languages.value(QLatin1String("deu")).toString() == QStringLiteral("German"));
-    BOOST_TEST(cache.fetchedAt == written.fetchedAt);
+    QCOMPARE(cache.languages.size(), qsizetype(2));
+    QCOMPARE(cache.languages.value(QLatin1String("eng")).toString(), QStringLiteral("English"));
+    QCOMPARE(cache.languages.value(QLatin1String("deu")).toString(), QStringLiteral("German"));
+    QCOMPARE(cache.fetchedAt, written.fetchedAt);
     // fresh timestamp from the sample: not stale
-    BOOST_TEST(!catalogCacheStale(cache));
+    QVERIFY(!catalogCacheStale(cache));
 }
 
-BOOST_FIXTURE_TEST_CASE(read_ignores_idless_entries, CacheDir)
+void CacheTest::readIgnoresIdlessEntries()
 {
     CatalogCache written = sampleCatalog();
     written.bibles.prepend(BibleEntry{ {}, QStringLiteral("no id"), {}, {} });
@@ -97,36 +103,36 @@ BOOST_FIXTURE_TEST_CASE(read_ignores_idless_entries, CacheDir)
     writeCatalogCache(written);
 
     const CatalogCache cache = readCatalogCache();
-    BOOST_TEST(cache.bibles.size() == 2);
-    BOOST_TEST(cache.bibles[0].id == QLatin1String("2095"));
+    QCOMPARE(cache.bibles.size(), qsizetype(2));
+    QCOMPARE(cache.bibles[0].id, QStringLiteral("2095"));
 }
 
-BOOST_FIXTURE_TEST_CASE(read_tolerates_corrupt_or_unusable_file, CacheDir)
+void CacheTest::readToleratesCorruptOrUnusableFile()
 {
-    BOOST_REQUIRE(QDir().mkpath(QFileInfo(catalogPath()).path()));
+    QVERIFY(QDir().mkpath(QFileInfo(catalogPath()).path()));
     {
         QFile file(catalogPath());
-        BOOST_REQUIRE(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.open(QIODevice::WriteOnly));
         file.write("* not json *");
     }
 
     CatalogCache cache = readCatalogCache();
-    BOOST_TEST(cache.bibles.isEmpty());
-    BOOST_TEST(cache.fetchedAt == 0);
+    QVERIFY(cache.bibles.isEmpty());
+    QCOMPARE(cache.fetchedAt, qint64(0));
 
     // json, but without the bibles array
     {
         QFile file(catalogPath());
-        BOOST_REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         file.write("{\"fetched_at\": 123}");
     }
 
     cache = readCatalogCache();
-    BOOST_TEST(cache.bibles.isEmpty());
-    BOOST_TEST(cache.fetchedAt == 0);
+    QVERIFY(cache.bibles.isEmpty());
+    QCOMPARE(cache.fetchedAt, qint64(0));
 }
 
-BOOST_AUTO_TEST_CASE(staleness_rules)
+void CacheTest::stalenessRules()
 {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     constexpr qint64 day = 24 * 3600;
@@ -135,20 +141,22 @@ BOOST_AUTO_TEST_CASE(staleness_rules)
 
     // month old: stale
     cache.fetchedAt = now - (30 * day + 60);
-    BOOST_TEST(catalogCacheStale(cache));
+    QVERIFY(catalogCacheStale(cache));
 
     // a day before the threshold: fresh
     cache.fetchedAt = now - (29 * day);
-    BOOST_TEST(!catalogCacheStale(cache));
+    QVERIFY(!catalogCacheStale(cache));
 
     // never fetched: stale, even with bibles
     cache.fetchedAt = 0;
-    BOOST_TEST(catalogCacheStale(cache));
+    QVERIFY(catalogCacheStale(cache));
 
     // no bibles: stale, even when fresh
     cache.fetchedAt = now;
     cache.bibles.clear();
-    BOOST_TEST(catalogCacheStale(cache));
+    QVERIFY(catalogCacheStale(cache));
 }
 
-BOOST_AUTO_TEST_SUITE_END()
+QTEST_GUILESS_MAIN(CacheTest)
+
+#include "test_cache.moc"

@@ -4,7 +4,6 @@
   ninja,
   kdePackages,
   qt6,
-  boost,
 }:
 # GCC 16+ builds everything: the C++20 modules and the C++26 static reflection in
 # src/modules/books.cpp. Qt header workarounds live in
@@ -33,8 +32,6 @@ gcc16Stdenv.mkDerivation {
     kdePackages.kcmutils
     kdePackages.kwidgetsaddons
     qt6.qtbase
-    # headers (dev) + shared lib (out) for the Boost.Test tests
-    boost
   ];
 
   # run the unit tests (built only with BUILD_TESTING=ON, see

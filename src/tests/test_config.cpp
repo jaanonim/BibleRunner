@@ -1,58 +1,65 @@
-#include <boost/test/unit_test.hpp>
-
-#include "boost_printers.hpp"
-
 #include <QFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
 
 import biblerunner.config;
 
-namespace
+class ConfigTest : public QObject
 {
+    Q_OBJECT
+
+private Q_SLOTS:
     // per-case XDG config dir; KSharedConfig caches by path, so a fresh
     // directory also gives a fresh krunnerrc
-    struct ConfigDir
+    void init()
     {
-        ConfigDir()
-        {
-            BOOST_REQUIRE(dir.isValid());
-            qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
-        }
+        tempDir = std::make_unique<QTemporaryDir>();
+        QVERIFY(tempDir->isValid());
+        qputenv("XDG_CONFIG_HOME", tempDir->path().toUtf8());
+    }
 
-        QString rcPath() const
-        {
-            return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                   + QLatin1String("/krunnerrc");
-        }
+    void cleanup() { tempDir.reset(); }
 
-        QTemporaryDir dir;
-    };
-} // namespace
+    void isConfiguredMatrix();
+    void loadUnconfiguredDefaults();
+    void saveThenLoadRoundtrip();
+    void saveOverwritesPreviousValues();
+    void emptyBibleIdKeepsKey();
 
-BOOST_AUTO_TEST_SUITE(config)
+private:
+    QString rcPath() const
+    {
+        return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+               + QLatin1String("/krunnerrc");
+    }
 
-BOOST_AUTO_TEST_CASE(is_configured_matrix)
+    std::unique_ptr<QTemporaryDir> tempDir;
+};
+
+void ConfigTest::isConfiguredMatrix()
 {
     Config config;
-    BOOST_TEST(!config.isConfigured());
+    QVERIFY(!config.isConfigured());
 
     config.appKey = QStringLiteral("key-1");
-    BOOST_TEST(!config.isConfigured());
+    QVERIFY(!config.isConfigured());
 
     config.bibleId = QStringLiteral("2095");
-    BOOST_TEST(config.isConfigured());
+    QVERIFY(config.isConfigured());
 }
 
-BOOST_FIXTURE_TEST_CASE(load_unconfigured_defaults, ConfigDir)
+void ConfigTest::loadUnconfiguredDefaults()
 {
     const Config config = loadConfig();
-    BOOST_TEST(config.appKey.isEmpty());
-    BOOST_TEST(config.bibleId.isEmpty());
-    BOOST_TEST(!config.isConfigured());
+    QVERIFY(config.appKey.isEmpty());
+    QVERIFY(config.bibleId.isEmpty());
+    QVERIFY(!config.isConfigured());
 }
 
-BOOST_FIXTURE_TEST_CASE(save_then_load_roundtrip, ConfigDir)
+void ConfigTest::saveThenLoadRoundtrip()
 {
     Config written;
     written.appKey = QStringLiteral("key-from-test");
@@ -60,15 +67,15 @@ BOOST_FIXTURE_TEST_CASE(save_then_load_roundtrip, ConfigDir)
     saveConfig(written);
 
     // the entries land in the runner's own config group file
-    BOOST_TEST(QFile::exists(rcPath()));
+    QVERIFY(QFile::exists(rcPath()));
 
     const Config config = loadConfig();
-    BOOST_TEST(config.appKey == QStringLiteral("key-from-test"));
-    BOOST_TEST(config.bibleId == QStringLiteral("2076"));
-    BOOST_TEST(config.isConfigured());
+    QCOMPARE(config.appKey, QStringLiteral("key-from-test"));
+    QCOMPARE(config.bibleId, QStringLiteral("2076"));
+    QVERIFY(config.isConfigured());
 }
 
-BOOST_FIXTURE_TEST_CASE(save_overwrites_previous_values, ConfigDir)
+void ConfigTest::saveOverwritesPreviousValues()
 {
     Config written;
     written.appKey = QStringLiteral("first-key");
@@ -80,11 +87,11 @@ BOOST_FIXTURE_TEST_CASE(save_overwrites_previous_values, ConfigDir)
     saveConfig(written);
 
     const Config config = loadConfig();
-    BOOST_TEST(config.appKey == QStringLiteral("second-key"));
-    BOOST_TEST(config.bibleId == QStringLiteral("3000"));
+    QCOMPARE(config.appKey, QStringLiteral("second-key"));
+    QCOMPARE(config.bibleId, QStringLiteral("3000"));
 }
 
-BOOST_FIXTURE_TEST_CASE(empty_bible_id_keeps_key, ConfigDir)
+void ConfigTest::emptyBibleIdKeepsKey()
 {
     Config written;
     written.appKey = QStringLiteral("key-only");
@@ -92,9 +99,11 @@ BOOST_FIXTURE_TEST_CASE(empty_bible_id_keeps_key, ConfigDir)
     saveConfig(written);
 
     const Config config = loadConfig();
-    BOOST_TEST(config.appKey == QStringLiteral("key-only"));
-    BOOST_TEST(config.bibleId.isEmpty());
-    BOOST_TEST(!config.isConfigured());
+    QCOMPARE(config.appKey, QStringLiteral("key-only"));
+    QVERIFY(config.bibleId.isEmpty());
+    QVERIFY(!config.isConfigured());
 }
 
-BOOST_AUTO_TEST_SUITE_END()
+QTEST_GUILESS_MAIN(ConfigTest)
+
+#include "test_config.moc"
